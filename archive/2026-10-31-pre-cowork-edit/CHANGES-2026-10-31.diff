@@ -1,0 +1,228 @@
+Diff of the October 31, 2026 spec changes.
+Left  = archived pre-edit content (reconstructed); Right = current live files.
+Generated 2026-11-01 00:40 UTC. Whitespace-insensitive.
+
+############################################################
+### .kiro/steering/weekly-tech-update.md
+############################################################
+--- archive/2026-10-31-pre-cowork-edit/weekly-tech-update.steering.previous.md	2026-10-31 19:36:08.180759600 -0500
++++ .kiro/steering/weekly-tech-update.md	2026-10-31 18:23:40.745578400 -0500
+@@ -1,14 +1,7 @@
+ ---
+-inclusion: manual
+-archived: true
++inclusion: always
+ ---
+ 
+-> **ARCHIVED COPY — NOT ACTIVE STEERING.** This is the pre-edit version of
+-> `.kiro/steering/weekly-tech-update.md` as it stood on October 31, 2026, kept for reference
+-> only. `inclusion` was changed from `always` to `manual` so this copy can never be
+-> auto-loaded alongside the live steering file — its MCP section contradicts the current one.
+-> The live file is the source of truth. See `_PROVENANCE.md` in this folder.
+-
+ # Weekly Technology & Product Update — Project Steering
+ 
+ This steering file governs the weekly report pipeline: pull fresh Jira data for five platforms and publish one Confluence page per platform into the TU space, every Friday. The downstream Friday email automation then links to whatever was published that day. This is a dedicated project folder, so this steering always applies here.
+@@ -17,7 +10,8 @@
+ 
+ ## Schedule
+ 
+-- Runs **every Friday**. Always confirm the real date from the system (`Get-Date`) at the start — never trust a stale date from context. Use it for titles (`Month D, YYYY`) and the monthly parent (`Month YYYY`).
++- Runs **every Friday**. Always confirm the real date from the system at the start — never trust a stale date from context, which may be hours or days old if a scheduled run fired late. Under Kiro use `Get-Date`; under Cowork run `date` in the Linux shell. Use the result for titles (`Month D, YYYY`) and the monthly parent (`Month YYYY`).
++- **Scheduled trigger:** Cowork scheduled task `weekly-tech-updates`, cron `0 11 * * 5` evaluated in the user's local (Central) time — Fridays at 11:00 CST. Scheduled tasks only fire while the Claude desktop app is open; if it was closed at 11:00 the task runs at next launch, which is exactly why Phase 0 re-derives the date from the system.
+ - The companion **email automation** (a Jira rule, separate from this pipeline) fires Friday on cron `0 0 22 ? * FRI` (22:00 UTC = 5:00pm CDT / 4:00pm CST) and queries Confluence `created >= startOfDay()`. So the pages must be published **earlier the same Friday** for the email to link them. Jira automation cron is always UTC and does not follow DST.
+ 
+ ## Scope — five platforms + the two data-platform pages
+@@ -54,7 +48,12 @@
+ 1. **Confluence pages only.** Do not build Word documents unless explicitly asked for a one-off.
+ 2. **Most recent data always.** Pull Jira live every run. Prior pages are a structural template only — live Jira wins for every value.
+ 3. **Standardize the format** on the full house format (below). Fix off-spec prior pages rather than copying the inconsistency forward.
+-4. **Duplicate guard.** Before creating, list the monthly parent's children. If a page titled exactly `<today's date> — <Platform>` already exists, **skip it** (never overwrite, never create a `(2)`). A set from a *different date* earlier the same week is NOT a duplicate — publish today's anyway.
++4. **Duplicate guard.** Before creating, list the monthly parent's children. If a page titled exactly `<today's date> — <Platform>` already exists, **skip it** (never overwrite, never create a `(2)`). A set from a *different date* earlier the same week is NOT a duplicate — publish today's anyway, **subject to the day-of-week guard below**.
++
++4a. **Day-of-week guard (off-Friday runs).** The duplicate guard matches on exact date only, so a run on a non-Friday would happily create a second dated set for the same week. Before publishing, check the weekday of the system date:
++   - **It is Friday** → proceed normally.
++   - **It is not Friday** → check whether a complete in-scope set already exists for the most recent Friday in the same month. If it does, **publish nothing** and report that the week is already covered (treat as hard-stop (d)). If the most recent Friday was missed entirely, a catch-up run is legitimate — publish, but title the pages with the **missed Friday's** date, not today's, so the weekly series stays on Fridays.
++   - A user explicitly asking for an off-cycle set overrides this guard. The guard exists to stop *automation* from quietly doubling up, not to block a deliberate request.
+ 5. **PE Risks & Blockers:** do not mine individual ticket comments; source from Feature summaries/status. If nothing explicit, render "No risks or blockers explicitly stated in ticket comments this week" plus a note that comments were not mined. Never invent risks.
+ 6. **Data hygiene:** keep raw done/total but state the Cancelled caveat when `statusCategory` counts Cancelled children as done. Never override a real non-null RAG — a Done epic with genuine Red RAG stays Red (e.g. Digital NGDP-4188).
+ 7. **Large queries** routinely spill to a file and paginate — read/aggregate from the file and page with `nextPageToken` until `isLast`. This is normal; do not stop.
+@@ -64,6 +63,7 @@
+ - (a) An Atlassian API/tool fails or the MCP server/toolset is disconnected or changed so a required Confluence/Jira tool is unavailable.
+ - (b) A platform's data can't be retrieved such that publishing would require inventing values — publish the platforms that succeeded, report the one that failed.
+ - (c) All of today's in-scope pages already exist (nothing to do) — i.e. all seven: the five platforms plus EDP and BI. If only some exist, publish the rest; publishing the five platforms does not by itself trigger this stop while EDP/BI are outstanding.
++- (d) It is not Friday and the most recent Friday's in-scope set is already complete — see standing decision 4a. Report and stop.
+ 
+ ## Confluence HTML format
+ 
+@@ -119,26 +119,37 @@
+ 
+ ## MCP dependency (important)
+ 
+-This pipeline depends entirely on the Atlassian (`atlassian-rovo`) MCP server for both Jira reads and Confluence writes. The server config lives in `~/.kiro/settings/mcp.json`.
++This pipeline depends entirely on an Atlassian MCP server for both Jira reads and Confluence writes. **Which tool family is exposed depends on the host**, so Phase 0 must detect the family rather than assume one. Both families can do everything this pipeline needs — only the call shape differs.
++
++**Family A — named tools. This is what Cowork / claude.ai exposes (verified Oct 31, 2026).** There is no `discover`, `executeRead` or `executeWrite` here. Use:
++
++| Pipeline step | Named tool |
++|---|---|
++| Resolve cloudId | `getAccessibleAtlassianResources` |
++| List monthly parent's children (duplicate check) | `getConfluencePageDescendants` (`pageId`, `depth:1`, `limit:100`) |
++| Read a prior page (template) | `getConfluencePage` |
++| Search by CQL | `searchConfluenceUsingCql` |
++| Body-format guidance (call BEFORE authoring HTML) | `getContentFormatGuide` with `{toolName:"createConfluencePage"}` |
++| Create a page | `createConfluencePage` (`cloudId`, `spaceId:"TU"`, `parentId`, `title`, `body`, `contentFormat:"html"`) |
++| Edit an existing page | `updateConfluencePage` |
++| Jira pulls (all platforms + EDP/BI) | `searchJiraIssuesUsingJql`, `getJiraIssue` |
++
++**Family B — execute-family (`atlassian-rovo` under Kiro; config at `~/.kiro/settings/mcp.json`).** Confluence operations are reached through `discover` + `executeRead` / `executeWrite`, which take a top-level `cloudId`, a `name` (the operation), and a flat `inputs` object. Operation names: `getConfluenceContentDescendants`, `getConfluenceContent`, `searchConfluence`, `createConfluenceContent` (sub-type page), `updateConfluenceContent` (read the draft first via `getConfluenceContent(draft=true, detail=full)` for the `snapshotToken`, then pass `body {format:html,value}` or granular `edits`). If an operation's inputs are unknown, run `discover` first — never guess an operation name.
+ 
+-As of the Oct 2026 reconnect, `atlassian-rovo` is the **execute-family** Atlassian server: most Confluence operations are reached through `discover` + `executeRead` / `executeWrite` rather than individually named tools. The older named tools (`createConfluencePage`, `getConfluencePageDescendants`, `getConfluencePage`) are **no longer exposed** on this server version. Use these instead:
++**Hard-stop (a) applies only when *neither* family can cover a required step** — not merely because one family's tool names are absent. Detect which family is present, map to it, and proceed.
+ 
+-| Pipeline step | Operation name | Called via |
+-|---|---|---|
+-| List monthly parent's children (duplicate check) | `getConfluenceContentDescendants` | `executeRead` |
+-| Read a prior page (template) | `getConfluenceContent` | primary tool / `executeRead` |
+-| Search by CQL | `searchConfluence` | primary tool |
+-| Create a page | `createConfluenceContent` | `executeWrite` (sub-type page; call `getContentFormatGuide` first for body format) |
+-| Edit an existing page (e.g. tweak a table) | `updateConfluenceContent` | primary tool — read the draft first via `getConfluenceContent(draft=true, detail=full)` for the `snapshotToken`, then pass `body {format:html,value}` or granular `edits` |
+-| Jira epic/child pulls, and EDP/BI flat-backlog pulls | `searchJiraIssuesUsingJql`, `getJiraIssue` | named tools (unchanged). EDP = `filter = 23555`, BI = `filter = 23563`; pull Sprint `customfield_10020` for the per-sprint tables |
++Jira sources are identical in both families: EDP = `filter = 23555`, BI = `filter = 23563`; pull Sprint `customfield_10020` for the per-sprint tables.
+ 
+-Call pattern: `executeRead`/`executeWrite` take a top-level `cloudId`, a `name` (the operation), and a flat `inputs` object. Get `cloudId` once via `getAccessibleAtlassianResources`. If an operation's inputs are unknown, run `discover` first — never guess an operation name.
++### Verified reference values (re-check if a run fails)
+ 
+-For a fully hands-off run, `atlassian-rovo` should autoApprove: `getAccessibleAtlassianResources`, `discover`, `executeRead`, `executeWrite`, `searchJiraIssuesUsingJql`, `getJiraIssue`, `searchConfluence`, `getConfluenceContent`, `createConfluenceContent`, `updateConfluenceContent`. Do NOT autoApprove `executeDestructive`.
++Confirmed live Oct 31, 2026 via Family A: cloudId `c975d048-ab02-47b5-b274-f8ac4935c10a`; TU homepage `2470904307` lists the month folders; October 2026 parent `2941779983`; filters 23180+CLM-7618 (14 issues), 23321+4 keys (51), 23337 (6), 23339+2 keys (25), 23555 (35), 23563 (59) all resolve to distinct counts; all six PE canonical epics resolve.
+ 
+-If a future config change removes the execute-family tools too, treat it as hard-stop (a): report what's missing rather than improvising.
++For a fully hands-off run under Kiro, `atlassian-rovo` should autoApprove: `getAccessibleAtlassianResources`, `discover`, `executeRead`, `executeWrite`, `searchJiraIssuesUsingJql`, `getJiraIssue`, `searchConfluence`, `getConfluenceContent`, `createConfluenceContent`, `updateConfluenceContent`. Do NOT autoApprove `executeDestructive`. Under Cowork the equivalent is pre-approving the Atlassian connector's write tools (`createConfluencePage`, `updateConfluencePage`) in permission settings — otherwise a scheduled, non-interactive run can stall at the first publish with nothing to answer the prompt.
+ 
+ ## Known environment constraints
+ 
+-- This is Windows/PowerShell, not the Linux sandbox the original runbook assumed. There is no `pandoc` or LibreOffice; `python` (3.14) with `python-docx` and `node` are available if a Word doc is ever needed.
++- **Two possible hosts.** Kiro on Windows/PowerShell (`Get-Date`), or Cowork, whose shell is a Linux sandbox (`date`, no PowerShell). Phase 0 must use whichever is available — see RUNBOOK Phase 0.
++- No `pandoc` or LibreOffice. `python` with `python-docx` and `node` are available if a Word doc is ever needed — not the default, since standing decision 1 is Confluence pages only.
++- Run JQL queries **sequentially, one at a time**. Batching them has previously returned byte-identical results for different queries, silently corrupting data. Verify each response's echoed `webUrl` matches the query intended.
++- Do **not** use `getConfluencePage` to verify formatting after a create — its text extraction is lossy and will look broken even when the page is correct. Trust the create response.
+ - There is **no SharePoint/OneDrive write capability** in this environment and the Microsoft 365 integration is read-only. Uploading a report to SharePoint is a manual step for the user.
+
+############################################################
+### RUNBOOK.md
+############################################################
+--- archive/2026-10-31-pre-cowork-edit/RUNBOOK.previous.md	2026-10-31 19:36:00.541328800 -0500
++++ RUNBOOK.md	2026-10-31 18:24:20.127590500 -0500
+@@ -4,20 +4,32 @@
+ durable conventions and standing decisions; this file is the phase-by-phase procedure. Run fully
+ autonomously — do not pause, including before publishing. Stop only on a hard-stop condition.
+ 
+-## Phase 0 — Date & tools
+-1. Determine today's date from the system (`Get-Date`), never from stale context. Format
+-   `Month D, YYYY` for titles and `Month YYYY` for the monthly parent name.
+-2. Ensure Atlassian tools are available: `getAccessibleAtlassianResources`, `discover`,
+-   `executeRead`, `executeWrite`, `searchJiraIssuesUsingJql`, `getJiraIssue`, `searchConfluence`,
+-   `getConfluenceContent`, `createConfluenceContent`. Cache cloudId from
+-   `getAccessibleAtlassianResources` (oncoursehome = `c975d048-ab02-47b5-b274-f8ac4935c10a`).
+-   If the Atlassian server/tools are unavailable → hard-stop (a), report and stop.
++## Phase 0 — Date, day-of-week & tools
++1. Determine today's date from the system, never from stale context — a scheduled run can fire
++   late (hours or days) if the app was closed. Under Kiro run `Get-Date`; under Cowork run `date`
++   in the Linux shell. Format `Month D, YYYY` for titles and `Month YYYY` for the monthly parent.
++2. **Check the weekday.** If it is not Friday, apply standing decision 4a: if the most recent
++   Friday's in-scope set is already complete → hard-stop (d), report and stop without publishing.
++   If that Friday was missed entirely, run as a catch-up using the **missed Friday's** date in the
++   titles. Only an explicit user request overrides this.
++3. Detect which Atlassian tool family is exposed (steering file, "MCP dependency"):
++   - **Family A (Cowork/claude.ai):** `getAccessibleAtlassianResources`, `getConfluencePageDescendants`,
++     `getConfluencePage`, `searchConfluenceUsingCql`, `getContentFormatGuide`, `createConfluencePage`,
++     `updateConfluencePage`, `searchJiraIssuesUsingJql`, `getJiraIssue`.
++   - **Family B (Kiro/atlassian-rovo):** `discover`, `executeRead`, `executeWrite` plus the Jira
++     named tools.
++   Cache cloudId from `getAccessibleAtlassianResources`
++   (oncoursehome = `c975d048-ab02-47b5-b274-f8ac4935c10a`). Only if **neither** family can cover a
++   required read and a required write → hard-stop (a), report and stop. A missing tool *name* that
++   the other family provides is not a hard stop — map to the available family and continue.
+ 
+ ## Phase 1 — Monthly parent page
+-1. `executeRead` `getConfluenceContentDescendants` on homepage `2470904307` (space TU) to list
+-   month folders. Find `Weekly Updates - <Month Year>`; record its id as parentId.
+-2. If missing, `executeWrite` `createConfluenceContent` a page titled `Weekly Updates - <Month Year>`
+-   under `2470904307` with a one-line body, and use its id.
++1. List the children of homepage `2470904307` (space TU) to find the month folders — Family A:
++   `getConfluencePageDescendants`; Family B: `executeRead` `getConfluenceContentDescendants`. Find
++   `Weekly Updates - <Month Year>`; record its id as parentId. (October 2026 = `2941779983`.)
++2. If missing, create a page titled `Weekly Updates - <Month Year>` under `2470904307` with a
++   one-line body and use its id — Family A: `createConfluencePage`; Family B: `executeWrite`
++   `createConfluenceContent`.
+ 
+ ## Phase 2 — Jira pull (fresh, live)
+ Pull epic-level data (fields: key, summary, status, labels, customfield_10080, customfield_10307)
+@@ -36,13 +48,20 @@
+ appear in both backlogs. This is additive — it does not change the five-platform pull above.
+ 
+ ## Phase 3 — Duplicate check + publish
+-1. `executeRead` `getConfluenceContentDescendants` on the monthly parent. For each platform, if a
++1. List the monthly parent's children (Family A: `getConfluencePageDescendants`, `depth:1`,
++   `limit:100`; Family B: `executeRead` `getConfluenceContentDescendants`). For each platform, if a
+    page titled exactly `<today's date> — <Platform>` exists, SKIP it (record as skipped). Apply the
+    same check to the EDP and BI titles (Phase 3 step 3). If all seven (five platforms + EDP + BI)
+    exist → hard-stop (c).
+-2. For each non-skipped platform, `executeWrite` `createConfluenceContent` (page sub-type) under the
+-   monthly parent, title `<today's date> — <Platform>`, body = house-format HTML per the steering
+-   file. If unsure of body-format inputs, call `getContentFormatGuide` via execute first.
++2. For each non-skipped platform, create a page under the monthly parent, title
++   `<today's date> — <Platform>`, body = house-format HTML per the steering file. Call
++   `getContentFormatGuide` with `{toolName:"createConfluencePage"}` BEFORE authoring any HTML and
++   follow it exactly, especially for status lozenges and table cell background colours. Family A:
++   `createConfluencePage` with `spaceId:"TU"`, `parentId`, `contentFormat:"html"`; Family B:
++   `executeWrite` `createConfluenceContent` (page sub-type). Do not read the page back to verify
++   formatting — extraction is lossy and will look broken even when the page is correct; trust the
++   create response. Flag any returned title auto-suffixed `(2)` — that means the duplicate guard
++   missed something and needs investigating.
+ 3. **EDP & BI:** apply the same duplicate guard for titles `<today's date> — EDP (Enterprise Data
+    Platform)` and `<today's date> — BI (Business Intelligence)`. For each not already published
+    today, `createConfluenceContent` (page sub-type) under the monthly parent using the
+@@ -53,7 +72,8 @@
+    does NOT trigger hard-stop (c) if EDP/BI are still outstanding.
+ 
+ ## Phase 4 — Report
+-Under 300 words: date used; monthly parent id/title (note if created); per platform the page id,
+-title, URL, row count; the EDP and BI page ids/titles/URLs with their item totals; any skipped as
+-duplicates; any hard-stop failures; the PE in-window Feature count and how many fell outside the
+-canonical six.
++Under 300 words: date used and weekday; monthly parent id/title (note if created); per platform the
++page id, title, URL, row count; the EDP and BI page ids/titles/URLs with their item totals; any
++skipped as duplicates; any hard-stop failures; the PE in-window Feature count and how many fell
++outside the canonical six. Never fabricate progress, dates, RAG values or blockers — every
++statement must trace to real Jira data. Do not name individual people. Do not email anything.
+
+############################################################
+### README.md
+############################################################
+--- archive/2026-10-31-pre-cowork-edit/README.previous.md	2026-10-31 19:36:00.577854200 -0500
++++ README.md	2026-10-31 18:24:35.769179000 -0500
+@@ -12,11 +12,17 @@
+ - `RUNBOOK.md` — the phase-by-phase procedure.
+ - `README.md` — this file, including the prompt to paste in a new session.
+ 
+-## How to run in a new session
+-1. Open this folder (`weekly-tech-update`) as the workspace in Kiro, so the steering loads.
+-2. Make sure the `atlassian-rovo` MCP server is connected (and ideally autoApprove-configured —
+-   see the steering file's MCP section).
+-3. Paste the prompt below.
++## How it runs
++
++**Automatically (Cowork).** Scheduled task `weekly-tech-updates`, cron `0 11 * * 5` = **Fridays at
++11:00 Central**, local time. It reads `RUNBOOK.md` and the steering file from this folder each run
++and reports back when done. Scheduled tasks only fire while the Claude desktop app is open; if the
++app was closed at 11:00 the task runs at next launch, which is why Phase 0 re-derives the date and
++checks the weekday. Manage it with "list my scheduled tasks" / "update the weekly tech update task".
++
++**Manually, in a new session.** Open this folder as the workspace (Kiro: so the steering loads;
++Cowork: select it as the folder), confirm an Atlassian MCP server is connected, and paste the
++prompt below.
+ 
+ ## Prompt to paste
+ 
+
