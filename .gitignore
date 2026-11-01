@@ -1,0 +1,8 @@
+# Microsoft Office owner-lock files. These appear next to open documents and have
+# caused EPERM file-lock failures when editing the spec files in this folder.
+~$*
+
+# OS cruft
+Thumbs.db
+desktop.ini
+.DS_Store
